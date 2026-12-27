@@ -150,9 +150,22 @@ function proxyFetch(url: string, referer: string | null, address: string, redire
         fetchFrame(new URL(res.headers.location, url).toString(), referer, redirects + 1).then(resolve).catch(reject);
         return;
       }
+      const MAX_FRAME_BYTES = 16 * 1024 * 1024;
       const chunks: Buffer[] = [];
-      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      let totalBytes = 0;
+      let aborted = false;
+      res.on('data', (chunk: Buffer) => {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_FRAME_BYTES) {
+          aborted = true;
+          req.destroy();
+          reject(new Error('Camera frame too large'));
+          return;
+        }
+        chunks.push(chunk);
+      });
       res.on('end', () => {
+        if (aborted) return;
         resolve({
           status: res.statusCode || 502,
           contentType: res.headers['content-type'] || 'image/jpeg',

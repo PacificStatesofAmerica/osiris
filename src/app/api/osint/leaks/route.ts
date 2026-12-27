@@ -1,8 +1,14 @@
 import { NextResponse } from 'next/server';
+import { getClientIp, isRateLimited } from '@/lib/ssrf-guard';
 
 export async function GET(req: Request) {
+  const clientIp = getClientIp(req);
+  if (isRateLimited(`leaks:${clientIp}`, 15, 60_000)) {
+    return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });
+  }
+
   const { searchParams } = new URL(req.url);
-  const email = searchParams.get('email');
+  const email = searchParams.get('email')?.trim();
 
   if (!email) return NextResponse.json({ error: 'Missing email parameter' }, { status: 400 });
 

@@ -22,10 +22,12 @@ function getWorker(): Worker {
     if (data.rgba && data.height) job.resolve({ rgba: data.rgba, height: data.height });
     else job.reject(new Error(data.error || 'Clouds tile failed'));
   };
-  // A worker that never starts fails every tile, not just the next one.
+  // A worker that never starts fails every tile, and resets so a later call can recover.
   worker.onerror = event => {
     for (const job of waiting.values()) job.reject(new Error(event.message || 'Clouds worker failed'));
     waiting.clear();
+    worker?.terminate();
+    worker = null;
   };
   return worker;
 }

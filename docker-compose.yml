@@ -21,12 +21,17 @@ services:
       - NODE_ENV=production
       - PORT=3000
       - HOSTNAME=0.0.0.0
+      - GEOPLANETICAL_STUDIO_URL=${GEOPLANETICAL_STUDIO_URL:-http://host.docker.internal:8095}
+      - GEOPLANETICAL_PUBLIC_URL=${GEOPLANETICAL_PUBLIC_URL:-http://localhost:8095}
+      - OSIRIS_BRIDGE_KEY=${OSIRIS_BRIDGE_KEY:-}
+      - SDK_INGEST_KEY=${SDK_INGEST_KEY:-}
+    volumes:
+      - osiris-cache:/app/.cache
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
     networks:
       - default
-      - umami_default
 
   osiris-cache:
     image: nginx:alpine
@@ -58,11 +63,8 @@ services:
       - default
 
 volumes:
+  osiris-cache:
   nginx-cache:
-
-networks:
-  umami_default:
-    external: true
 
 # ── CasaOS app-store metadata (ignored by plain Docker Compose) ──
 x-casaos:

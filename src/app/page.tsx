@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Layers, BarChart3, Newspaper, Search, X, Globe, MapPinned, Route, Radar, Satellite, Moon, ExternalLink, AlertTriangle, Activity, Database, Wifi, Play, Network, Crosshair, Bluetooth, Pentagon, Radio , PenLine, Orbit, Mountain } from 'lucide-react';
+import { Layers, BarChart3, Newspaper, Search, X, Globe, Globe2, MapPinned, Route, Radar, Satellite, Moon, ExternalLink, AlertTriangle, Activity, Database, Wifi, Play, Network, Crosshair, Bluetooth, Pentagon, Radio , PenLine, Orbit, Mountain } from 'lucide-react';
 import { type TerrainStatus } from '@/lib/map-terrain';
 import { loadCameraCatalog, mergeCameraCatalog } from '@/lib/camera-catalog';
 import IntelFeed from '@/components/IntelFeed';
@@ -26,6 +26,14 @@ import GlobalStatusBar from '@/components/GlobalStatusBar';
 import LiveAlerts from '@/components/LiveAlerts';
 import WorldRemote from '@/components/WorldRemote';
 import ArcGISPanel from '@/components/ArcGISPanel';
+import GeoplaneticalPanel from '@/components/GeoplaneticalPanel';
+import {
+  GEOPLANETICAL_LAYERS,
+  parseWorldMode,
+  transitionWorldModeLayers,
+  type GeoplaneticalResponse,
+  type GeoplaneticalWorldMode,
+} from '@/lib/geoplanetical';
 const OsirisMap = dynamic(() => import('@/components/OsirisMap'), { ssr: false });
 const LayerPanel = dynamic(() => import('@/components/LayerPanel'));
 const SpaceCam = dynamic(() => import('@/components/SpaceCam'), { ssr: false });
@@ -585,7 +593,130 @@ export default function Dashboard() {
     gdelt_events: false,
     cf_outages: false,
     cf_attacks: false,
+    gp_bases: false,
+    gp_formations: false,
+    gp_wars: false,
+    gp_spaceports: false,
+    gp_deposits: false,
+    gp_cables: false,
+    gp_countries: false,
   });
+
+  // ── GEOPLANETICAL STUDIO TWO-WAY BRIDGE ──
+  const [worldMode, setWorldMode] = useState<GeoplaneticalWorldMode>('live');
+  const worldModeRef = useRef<GeoplaneticalWorldMode>('live');
+  const savedLiveLayersRef = useRef<Record<string, boolean> | null>(null);
+  const [showGeoplanetical, setShowGeoplanetical] = useState(false);
+  const [geoBridge, setGeoBridge] = useState<GeoplaneticalResponse | null>(null);
+  const [geoBridgeLoading, setGeoBridgeLoading] = useState(false);
+  const [selectedGpCountry, setSelectedGpCountry] = useState<string | null>(null);
+
+  const fetchGeoBridge = useCallback(async (fresh = false) => {
+    setGeoBridgeLoading(true);
+    try {
+      const res = await fetch(`/api/geoplanetical${fresh ? '?fresh=1' : ''}`);
+      const json: GeoplaneticalResponse = await res.json();
+      setGeoBridge(json);
+    } catch (err) {
+      setGeoBridge({
+        connected: false,
+        studioPublicUrl: 'http://localhost:8095',
+        error: err instanceof Error ? err.message : 'Failed to reach Geoplanetical bridge',
+      });
+    } finally {
+      setGeoBridgeLoading(false);
+    }
+  }, []);
+
+  const handleChangeWorldMode = useCallback((nextMode: GeoplaneticalWorldMode) => {
+    const prevMode = worldModeRef.current;
+    worldModeRef.current = nextMode;
+    setWorldMode(nextMode);
+    setActiveLayers(prev => {
+      const { nextLayers, nextSavedLive } = transitionWorldModeLayers(
+        prev,
+        prevMode,
+        nextMode,
+        savedLiveLayersRef.current,
+      );
+      savedLiveLayersRef.current = nextSavedLive;
+      return nextLayers as typeof prev;
+    });
+    if (nextMode !== 'live') {
+      void fetchGeoBridge(false);
+    }
+  }, [fetchGeoBridge]);
+
+  const handleGeoplaneticalSelect = useCallback((props: Record<string, any>) => {
+    const ck = typeof props.country_key === 'string' && props.country_key ? props.country_key : null;
+    if (ck) {
+      setSelectedGpCountry(ck);
+      setShowGeoplanetical(true);
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: 'osiris:selectCountry', countryKey: ck, name: props.country || props.name }, '*');
+        }
+      } catch { /* ignore cross-origin postMessage restrictions */ }
+    }
+  }, []);
+
+  // Read ?worldMode=geoplanetical|hybrid&country=840&embed=1 on initial load + listen for Studio postMessage commands
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const parsedMode = parseWorldMode(params.get('worldMode'));
+    const countryParam = params.get('country')?.trim();
+    const embed = params.get('embed') === '1';
+    if (embed) setShowSplash(false);
+    if (parsedMode && parsedMode !== 'live') {
+      handleChangeWorldMode(parsedMode);
+      if (!embed) setShowGeoplanetical(true);
+    }
+    if (countryParam) {
+      setSelectedGpCountry(countryParam);
+      if (!embed) setShowGeoplanetical(true);
+    }
+
+    const onMsg = (event: MessageEvent) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'geoplanetical:setWorldMode') {
+        const m = parseWorldMode(msg.mode);
+        if (m) handleChangeWorldMode(m);
+      } else if (msg.type === 'geoplanetical:flyTo' && typeof msg.lat === 'number' && typeof msg.lng === 'number') {
+        setFlyToLocation({ lat: msg.lat, lng: msg.lng, zoom: typeof msg.zoom === 'number' ? msg.zoom : 5, ts: Date.now() });
+        if (typeof msg.countryKey === 'string' && msg.countryKey) setSelectedGpCountry(msg.countryKey);
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [handleChangeWorldMode]);
+
+  const anyGpLayerActive = GEOPLANETICAL_LAYERS.some(spec => Boolean(activeLayers[spec.key]));
+  useEffect(() => {
+    if ((showGeoplanetical || anyGpLayerActive || worldMode !== 'live') && !geoBridge && !geoBridgeLoading) {
+      void fetchGeoBridge(false);
+    }
+  }, [showGeoplanetical, anyGpLayerActive, worldMode, geoBridge, geoBridgeLoading, fetchGeoBridge]);
+
+  const combinedArcgisLayers = useMemo(() => {
+    const base = arcgisLayers
+      .filter(l => l.visible)
+      .map(l => ({ id: l.id, title: l.title, geojson: l.geojson, color: l.color, opacity: l.opacity }));
+    if (!geoBridge?.connected || !geoBridge.layers) return base;
+    for (const spec of GEOPLANETICAL_LAYERS) {
+      if (!activeLayers[spec.key]) continue;
+      const fc = geoBridge.layers[spec.id];
+      if (!fc || !Array.isArray(fc.features) || fc.features.length === 0) continue;
+      base.push({
+        id: `gp-${spec.id}`,
+        title: `Geoplanetical · ${spec.label}`,
+        geojson: fc,
+        color: spec.color,
+        opacity: spec.opacity,
+      });
+    }
+    return base;
+  }, [arcgisLayers, geoBridge, activeLayers]);
   // ── OI ASSIST ── the conversation, and the page it works: the camera, the
   // layers, the panels, the live data, and what it marks on the map. It lives
   // here, so closing the panel keeps the conversation and its marks.
@@ -1386,50 +1517,48 @@ export default function Dashboard() {
   // Produces node coordinates for the SDK network mesh visualization.
   // Does NOT duplicate existing layer visuals — SDK layer is LINES ONLY.
   // Cameras are excluded — they have their own dedicated layer.
-  useEffect(() => {
+  const sdkEntities = useMemo(() => {
     const anyActive = activeLayers.sdk_sea || activeLayers.sdk_air || activeLayers.sdk_naval;
-    if (!anyActive) {
-      dataRef.current = { ...dataRef.current, sdk_entities: [] };
-      return;
-    }
+    if (!anyActive) return [];
 
-    const sdkEntities: any[] = [];
+    const entities: any[] = [];
+    const current = dataRef.current;
 
     // Air domain (nodes only — no visual duplication)
     const allFlights = [
-      ...(data.commercial_flights || []),
-      ...(data.private_flights || []),
-      ...(data.private_jets || []),
-      ...(data.military_flights || []),
+      ...(current.commercial_flights || []),
+      ...(current.private_flights || []),
+      ...(current.private_jets || []),
+      ...(current.military_flights || []),
     ];
     // Sample flights to keep it clean (every Nth)
     const flightStep = Math.max(1, Math.floor(allFlights.length / 60));
     for (let i = 0; i < allFlights.length; i += flightStep) {
       const f = allFlights[i];
       if (!f.lat || !f.lng) continue;
-      sdkEntities.push({
+      entities.push({
         type: 'Feature', geometry: { type: 'Point', coordinates: [f.lng, f.lat] },
         properties: { domain: 'AIR', name: f.callsign?.trim() || 'TRACK', source: 'ADS-B / OpenSky' },
       });
     }
 
     // Sea domain
-    const ships = data.maritime_ships || [];
+    const ships = current.maritime_ships || [];
     const shipStep = Math.max(1, Math.floor(ships.length / 60));
     for (let i = 0; i < ships.length; i += shipStep) {
       const s = ships[i];
       if (!s.lat || !s.lng) continue;
-      sdkEntities.push({
+      entities.push({
         type: 'Feature', geometry: { type: 'Point', coordinates: [s.lng, s.lat] },
         properties: { domain: 'SEA', name: s.name || `MMSI-${s.mmsi}`, source: 'AIS Stream' },
       });
     }
 
     // Events — Earthquakes
-    if (data.earthquakes?.length) {
-      for (const eq of data.earthquakes) {
+    if (current.earthquakes?.length) {
+      for (const eq of current.earthquakes) {
         if (!eq.lat || !eq.lng) continue;
-        sdkEntities.push({
+        entities.push({
           type: 'Feature', geometry: { type: 'Point', coordinates: [eq.lng, eq.lat] },
           properties: { domain: 'LAND', name: `M${eq.magnitude} ${eq.place || ''}`, source: 'USGS' },
         });
@@ -1437,10 +1566,10 @@ export default function Dashboard() {
     }
 
     // GDELT events
-    if (data.gdelt?.length) {
-      for (const g of data.gdelt) {
+    if (current.gdelt?.length) {
+      for (const g of current.gdelt) {
         if (!g.lat || !g.lng) continue;
-        sdkEntities.push({
+        entities.push({
           type: 'Feature', geometry: { type: 'Point', coordinates: [g.lng, g.lat] },
           properties: { domain: 'INTEL', name: g.name || 'GDELT Event', source: 'GDELT Project' },
         });
@@ -1448,18 +1577,34 @@ export default function Dashboard() {
     }
 
     // News intel
-    if (data.news?.length) {
-      for (const n of data.news) {
+    if (current.news?.length) {
+      for (const n of current.news) {
         if (!n.coords || n.coords.length < 2) continue;
-        sdkEntities.push({
+        entities.push({
           type: 'Feature', geometry: { type: 'Point', coordinates: [n.coords[1], n.coords[0]] },
           properties: { domain: 'INTEL', name: n.title || 'SIGINT', source: n.source || 'RSS Feed' },
         });
       }
     }
 
-    dataRef.current = { ...dataRef.current, sdk_entities: sdkEntities };
+    return entities;
   }, [dataVersion, activeLayers.sdk_sea, activeLayers.sdk_air, activeLayers.sdk_naval]);
+
+  const mapData = useMemo(() => ({
+    ...dataRef.current,
+    sdk_entities: sdkEntities,
+    gp_bases: geoBridge?.layers?.bases?.features ?? [],
+    gp_formations: geoBridge?.layers?.formations?.features ?? [],
+    gp_wars: geoBridge?.layers?.wars?.features ?? [],
+    gp_spaceports: geoBridge?.layers?.spaceports?.features ?? [],
+    gp_deposits: geoBridge?.layers?.deposits?.features ?? [],
+    gp_cables: geoBridge?.layers?.cables?.features ?? [],
+    gp_countries: geoBridge?.layers?.countries?.features ?? [],
+  }), [dataVersion, sdkEntities, geoBridge]);
+
+  useEffect(() => {
+    dataRef.current = { ...dataRef.current, sdk_entities: sdkEntities };
+  }, [sdkEntities]);
 
   const totalFlights = useMemo(() => (
     (data.commercial_flights?.length||0)+(data.private_flights?.length||0)+(data.private_jets?.length||0)+(data.military_flights?.length||0)
@@ -1665,7 +1810,7 @@ export default function Dashboard() {
       <ErrorBoundary name="Map">
         <OsirisMap 
           key={osirisTheme}
-          data={data} 
+          data={mapData} 
           activeLayers={activeLayers} 
           projection={mapProjection === 'mercator' ? 'mercator' : 'globe'}
           terrainEnabled={activeLayers.terrain_elevation && mapProjection === 'globe'}
@@ -1687,7 +1832,8 @@ export default function Dashboard() {
           scanTargets={scanTargets}
           demoMode={demoMode}
           theme={osirisTheme}
-          arcgisLayers={arcgisLayers.filter(l => l.visible).map(l => ({ id: l.id, title: l.title, geojson: l.geojson, color: l.color, opacity: l.opacity }))}
+          arcgisLayers={combinedArcgisLayers}
+          onGeoplaneticalSelect={handleGeoplaneticalSelect}
           onMapCenter={setMapCenter}
           onTransitStatus={setTransitStatus}
           route={activeRoute}
@@ -1840,6 +1986,10 @@ export default function Dashboard() {
           <div className="w-px h-5 mx-1 bg-[var(--border-secondary)]" />
           <ViewSegment layoutId="view-style" active={mapStyle === 'dark'} onClick={() => setMapStyle('dark')} title="Night Mode" icon={Moon} label="MAP" />
           <ViewSegment layoutId="view-style" active={mapStyle === 'satellite'} onClick={() => setMapStyle('satellite')} title="Satellite View" icon={Satellite} label="SAT" />
+          <div className="w-px h-5 mx-1 bg-[var(--border-secondary)]" />
+          <ViewSegment layoutId="world-mode" active={worldMode === 'live'} onClick={() => handleChangeWorldMode('live')} title="Live Earth OSINT" icon={Radio} label="LIVE" />
+          <ViewSegment layoutId="world-mode" active={worldMode === 'geoplanetical'} onClick={() => handleChangeWorldMode('geoplanetical')} title="Geoplanetical 2026 World" icon={Globe2} label="GEO" />
+          <ViewSegment layoutId="world-mode" active={worldMode === 'hybrid'} onClick={() => handleChangeWorldMode('hybrid')} title="Hybrid Overlay (Live Earth + Geoplanetical 2026)" icon={Layers} label="HYBRID" />
         </div>
 
 
@@ -1915,7 +2065,7 @@ export default function Dashboard() {
 
 
       {/* ── NEW SIDEBAR (Root Level) ── */}
-      {showLayers && !isMobile && <div data-hud><LayerPanel {...terrainPanelProps} revealed={revealed} data={data} activeLayers={activeLayers} setActiveLayers={setActiveLayers} theme={osirisTheme} setTheme={setOsirisTheme} capabilities={capabilities} liveStatus={layerLiveStatus} /></div>}
+      {showLayers && !isMobile && <div data-hud><LayerPanel {...terrainPanelProps} revealed={revealed} data={mapData} activeLayers={activeLayers} setActiveLayers={setActiveLayers} theme={osirisTheme} setTheme={setOsirisTheme} capabilities={capabilities} liveStatus={layerLiveStatus} /></div>}
 
 
 
@@ -2078,6 +2228,59 @@ export default function Dashboard() {
 
         {/* Separator */}
         <div className="w-4 h-px bg-white/10 mx-auto" />
+
+        {/* ── GEOPLANETICAL STUDIO BRIDGE ── */}
+        <div className="relative group">
+          <button
+            onClick={() => {
+              const open = !showGeoplanetical;
+              setShowGeoplanetical(open);
+              setShowArcGIS(false);
+              setShowRemote(false);
+              if (open) void fetchGeoBridge(false);
+            }}
+            className={`relative w-8 h-8 rounded-full flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/50 ${showGeoplanetical || worldMode !== 'live' ? 'bg-[var(--gold-primary)]/20' : 'hover:bg-white/10'}`}
+            title="Geoplanetical Studio — Live 2026 World Bridge, bases, formations & nation dossiers"
+            aria-label="Geoplanetical Studio"
+            aria-expanded={showGeoplanetical}
+          >
+            <Globe2 className={`w-4 h-4 ${showGeoplanetical || worldMode !== 'live' ? 'text-[var(--gold-primary)]' : 'text-white/60'}`} />
+            {showGeoplanetical && (
+              <span
+                aria-hidden="true"
+                className="absolute -right-1 top-1/2 -translate-y-1/2 h-4 w-[2px] rounded-full bg-current text-[var(--gold-primary)]"
+              />
+            )}
+            {geoBridge?.connected && (
+              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#00E676] border border-black" />
+            )}
+          </button>
+          <span className="absolute right-11 top-1/2 -translate-y-1/2 px-2 py-1 text-[9px] font-mono tracking-wider text-white/80 bg-black/80 backdrop-blur-sm rounded whitespace-nowrap opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity pointer-events-none">GEOPLANETICAL</span>
+          <AnimatePresence>
+            {showGeoplanetical && (
+              <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} className="absolute right-12 top-1/2 -translate-y-1/2 w-[340px]">
+                <div className="glass-panel p-3 max-h-[75vh] overflow-y-auto styled-scrollbar">
+                  <GeoplaneticalPanel
+                    worldMode={worldMode}
+                    onChangeWorldMode={handleChangeWorldMode}
+                    bridge={geoBridge}
+                    loading={geoBridgeLoading}
+                    onRefresh={() => void fetchGeoBridge(true)}
+                    activeLayers={activeLayers}
+                    onToggleLayer={(key) => {
+                      setActiveLayers(prev => ({ ...prev, [key]: !prev[key as keyof typeof prev] }));
+                      if (!geoBridge) void fetchGeoBridge(false);
+                    }}
+                    selectedCountryKey={selectedGpCountry}
+                    onSelectCountryKey={setSelectedGpCountry}
+                    onFlyTo={(lat, lng, zoom) => setFlyToLocation({ lat, lng, zoom, ts: Date.now() })}
+                    onClose={() => setShowGeoplanetical(false)}
+                  />
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
 
         {/* ── ARCGIS INTEL ── */}
         <div className="relative group">

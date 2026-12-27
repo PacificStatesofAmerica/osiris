@@ -112,7 +112,7 @@ async function save(): Promise<void> {
   const path = snapshotPath();
   try {
     await fs.mkdir(dirname(path), { recursive: true });
-    const temporary = `${path}.${process.pid}.tmp`;
+    const temporary = `${path}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
     await fs.writeFile(temporary, JSON.stringify(Object.fromEntries(cache)), 'utf8');
     await fs.rename(temporary, path);
   } catch (error) {

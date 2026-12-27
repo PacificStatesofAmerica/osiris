@@ -55,6 +55,12 @@ describe('createPool', () => {
     expect(await run(async () => 'next one still runs')).toBe('next one still runs');
   });
 
+  it('frees its slot when a task throws synchronously', async () => {
+    const { run } = createPool(1);
+    await expect(run(() => { throw new Error('sync boom'); })).rejects.toThrow('sync boom');
+    expect(await run(async () => 'recovered')).toBe('recovered');
+  });
+
   it('surfaces each result to its own caller', async () => {
     const { run } = createPool(3);
     const results = await Promise.all([1, 2, 3, 4, 5].map(n => run(async () => n * 2)));

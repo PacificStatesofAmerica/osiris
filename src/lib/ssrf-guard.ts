@@ -32,21 +32,6 @@ const IPV4_BLOCKS_TEXT: Array<[string, number]> = [
   ['240.0.0.0', 4],        // reserved (incl. 255.255.255.255 broadcast)
 ];
 
-const IPV6_BLOCK_PREFIXES = [
-  '::',           // unspecified
-  '::1',          // loopback
-  '::ffff:',      // IPv4-mapped (covers ::ffff:127.0.0.1, ::ffff:10.x, etc.)
-  '64:ff9b::',    // NAT64
-  '64:ff9b:1:',   // local NAT64
-  '100::',        // discard prefix
-  '2001:db8:',    // documentation
-  'fc',           // unique-local (fc00::/7) — any addr starting with fc/fd
-  'fd',
-  'fe8', 'fe9', 'fea', 'feb', // link-local fe80::/10
-  'fec', 'fed', 'fee', 'fef', // site-local fec0::/10 (deprecated but still routable to internal hosts on some stacks)
-  'ff',           // multicast ff00::/8
-];
-
 function ipv4ToInt(ip: string): number {
   const parts = ip.split('.').map(Number);
   // Build the 32-bit value via multiplication so the intermediate stays a
@@ -66,13 +51,71 @@ function ipv4InBlocked(ip: string): boolean {
   return false;
 }
 
-function ipv6InBlocked(ip: string): boolean {
-  const lower = ip.toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
-  // Exact-match singletons first
-  if (lower === '::' || lower === '::1') return true;
-  for (const prefix of IPV6_BLOCK_PREFIXES) {
-    if (lower.startsWith(prefix)) return true;
+/**
+ * Parse any valid IPv6 literal (compressed, expanded, bracketed, zoned, or
+ * with an embedded IPv4 tail such as `::ffff:127.0.0.1` or
+ * `0:0:0:0:0:ffff:127.0.0.1`) into eight 16-bit unsigned integer groups.
+ * Returns null for malformed input so callers can fail closed.
+ */
+function parseIPv6Groups(ip: string): number[] | null {
+  let clean = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const zoneIdx = clean.indexOf('%');
+  if (zoneIdx !== -1) clean = clean.slice(0, zoneIdx);
+  if (!clean) return null;
+
+  // Handle embedded IPv4 tail (e.g. ::ffff:127.0.0.1 or 0:0:0:0:0:ffff:10.0.0.1)
+  if (clean.includes('.')) {
+    const lastColon = clean.lastIndexOf(':');
+    if (lastColon === -1) return null;
+    const v4 = parseIPv4(clean.slice(lastColon + 1));
+    if (!v4) return null;
+    const [a, b, c, d] = v4.split('.').map(Number);
+    const hi = ((a << 8) | b).toString(16);
+    const lo = ((c << 8) | d).toString(16);
+    clean = `${clean.slice(0, lastColon)}:${hi}:${lo}`;
   }
+
+  const halves = clean.split('::');
+  if (halves.length > 2) return null;
+
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+
+  let parts: string[];
+  if (halves.length === 1) {
+    if (left.length !== 8) return null;
+    parts = left;
+  } else {
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    parts = [...left, ...Array<string>(missing).fill('0'), ...right];
+  }
+
+  const groups: number[] = [];
+  for (const part of parts) {
+    if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+    groups.push(parseInt(part, 16));
+  }
+  return groups;
+}
+
+function ipv6InBlocked(ip: string): boolean {
+  const g = parseIPv6Groups(ip);
+  // Fail closed on unparseable IPv6 literals.
+  if (g === null) return true;
+  const zero0to3 = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0;
+  if (zero0to3 && g[4] === 0 && g[5] === 0 && g[6] === 0 && (g[7] === 0 || g[7] === 1)) return true; // ::/128, ::1/128
+  if (zero0to3 && g[4] === 0 && g[5] === 0xffff) return true;                                        // ::ffff:0:0/96 (IPv4-mapped)
+  if (zero0to3 && g[4] === 0xffff && g[5] === 0) return true;                                        // ::ffff:0:0:0/96 (IPv4-translated)
+  if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) return true; // 64:ff9b::/96 (NAT64)
+  if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0x0001) return true;                            // 64:ff9b:1::/48 (local NAT64)
+  if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true;                        // 100::/64 (discard)
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return true;                                               // 2001:db8::/32 (documentation)
+  if (g[0] === 0x2002) return true;                                                                  // 2002::/16 (6to4)
+  if ((g[0] & 0xfe00) === 0xfc00) return true;                                                       // fc00::/7 (unique-local)
+  if ((g[0] & 0xffc0) === 0xfe80) return true;                                                       // fe80::/10 (link-local)
+  if ((g[0] & 0xffc0) === 0xfec0) return true;                                                       // fec0::/10 (site-local)
+  if ((g[0] & 0xff00) === 0xff00) return true;                                                       // ff00::/8 (multicast)
   return false;
 }
 
@@ -205,8 +248,23 @@ export async function safeFetch(
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location');
       if (!loc) return res;
-      const nextUrl = new URL(loc, currentUrl).toString();
-      currentUrl = nextUrl;
+      res.body?.cancel().catch(() => {});
+      const nextParsed = new URL(loc, currentUrl);
+      // Never forward sensitive auth/cookie headers across origins on redirect.
+      if (nextParsed.origin !== parsed.origin && passInit.headers) {
+        const cleaned = new Headers(passInit.headers);
+        cleaned.delete('authorization');
+        cleaned.delete('proxy-authorization');
+        cleaned.delete('cookie');
+        passInit.headers = cleaned;
+      }
+      // Follow RFC 9110: 303 (or 301/302 for POST) drops body and switches to GET.
+      const method = (passInit.method || 'GET').toUpperCase();
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
+        passInit.method = 'GET';
+        delete passInit.body;
+      }
+      currentUrl = nextParsed.toString();
       continue;
     }
     return res;
@@ -217,11 +275,21 @@ export async function safeFetch(
 // ── SHARED RATE LIMITER ──
 // In-memory rate limiting per-isolate for basic proxy abuse prevention
 const rateMap = new Map<string, { count: number; resetAt: number }>();
+const MAX_RATE_ENTRIES = 10_000;
+let lastRateSweepAt = 0;
 
 export function isRateLimited(ip: string, limit: number = 20, windowMs: number = 60_000): boolean {
   const now = Date.now();
-  for (const [key, entry] of rateMap) {
-    if (now > entry.resetAt) rateMap.delete(key);
+  if (now - lastRateSweepAt > 30_000 || rateMap.size >= MAX_RATE_ENTRIES) {
+    lastRateSweepAt = now;
+    for (const [key, entry] of rateMap) {
+      if (now > entry.resetAt) rateMap.delete(key);
+    }
+    while (rateMap.size >= MAX_RATE_ENTRIES) {
+      const oldest = rateMap.keys().next().value;
+      if (oldest === undefined) break;
+      rateMap.delete(oldest);
+    }
   }
   const entry = rateMap.get(ip);
   if (!entry || now > entry.resetAt) {

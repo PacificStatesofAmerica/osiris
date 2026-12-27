@@ -27,10 +27,17 @@ export function createPool(limit: number) {
     return new Promise<T>((resolve, reject) => {
       const start = () => {
         active++;
-        // `finally` frees the slot on both paths, so one rejection cannot
-        // strand the pool with a permanently occupied slot. Callers are still
-        // responsible for bounding a task that never settles at all.
-        task().then(resolve, reject).finally(release);
+        // `finally` frees the slot on both paths, and try/catch frees it if
+        // `task()` throws synchronously before returning a Promise.
+        let p: Promise<T>;
+        try {
+          p = task();
+        } catch (err) {
+          reject(err);
+          release();
+          return;
+        }
+        p.then(resolve, reject).finally(release);
       };
       if (active < limit) start();
       else waiting.push(start);

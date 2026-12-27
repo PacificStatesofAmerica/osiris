@@ -236,10 +236,12 @@ export function createTransitVehicleLayer(id: string): CustomLayerInterface & {
       gl.uniform1f(u('u_arrows'), map.getZoom() >= ARROW_ZOOM ? 1 : 0);
 
       const cornerLoc = gl.getAttribLocation(program, 'a_corner');
-      gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-      gl.enableVertexAttribArray(cornerLoc);
-      gl.vertexAttribPointer(cornerLoc, 2, gl.FLOAT, false, 0, 0);
-      gl.vertexAttribDivisor(cornerLoc, 0);
+      if (cornerLoc >= 0) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+        gl.enableVertexAttribArray(cornerLoc);
+        gl.vertexAttribPointer(cornerLoc, 2, gl.FLOAT, false, 0, 0);
+        gl.vertexAttribDivisor(cornerLoc, 0);
+      }
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       const stride = TRANSIT_STRIDE * 4;
       const attrs = [['a_pos', 2, 0], ['a_color', 3, 8], ['a_course', 1, 20], ['a_selected', 1, 24]] as const;
@@ -256,7 +258,7 @@ export function createTransitVehicleLayer(id: string): CustomLayerInterface & {
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
 
       // Divisors are global state; leaving them set corrupts the layers drawn after.
-      gl.vertexAttribDivisor(cornerLoc, 0);
+      if (cornerLoc >= 0) gl.vertexAttribDivisor(cornerLoc, 0);
       for (const [name] of attrs) {
         const loc = gl.getAttribLocation(program, name);
         if (loc >= 0) gl.vertexAttribDivisor(loc, 0);

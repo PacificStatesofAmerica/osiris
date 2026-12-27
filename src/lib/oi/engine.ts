@@ -93,16 +93,21 @@ const FATAL = new Set(['auth', 'quota', 'model']);
 
 /** At most `limit` tasks at a time, in the order they ask. */
 export function limiter(limit: number) {
+  const max = Math.max(1, limit);
   let active = 0;
   const waiting: (() => void)[] = [];
   return async <T>(fn: () => Promise<T>): Promise<T> => {
-    if (active >= Math.max(1, limit)) await new Promise<void>(resolve => waiting.push(resolve));
-    active++;
+    if (active >= max) {
+      await new Promise<void>(resolve => waiting.push(resolve));
+    } else {
+      active++;
+    }
     try {
       return await fn();
     } finally {
-      active--;
-      waiting.shift()?.();
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
     }
   };
 }

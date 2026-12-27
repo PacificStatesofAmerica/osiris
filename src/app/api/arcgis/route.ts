@@ -128,6 +128,33 @@ interface Discovered {
   status?: number;
 }
 const SERVICE_INFO_TTL_MS = 30 * 60 * 1000;
+const MAX_ARCGIS_JSON_BYTES = 20 * 1024 * 1024;
+
+async function readCappedJson<T = Record<string, unknown>>(res: Response, maxBytes = MAX_ARCGIS_JSON_BYTES): Promise<T> {
+  const declared = Number(res.headers.get('content-length') || 0);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    res.body?.cancel().catch(() => {});
+    throw new Error('ArcGIS response too large');
+  }
+  if (!res.body) return (await res.json()) as T;
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      reader.cancel().catch(() => {});
+      throw new Error('ArcGIS response too large');
+    }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) { merged.set(c, offset); offset += c.byteLength; }
+  return JSON.parse(new TextDecoder().decode(merged)) as T;
+}
 
 async function discoverLayer(root: URL): Promise<Discovered> {
   const info = await cachedSource<Discovered>(
@@ -138,7 +165,7 @@ async function discoverLayer(root: URL): Promise<Discovered> {
       const res = await safeFetch(probe.toString(), { signal: AbortSignal.timeout(15000) });
       if (!res.ok) return [{ error: `Service description unavailable (${res.status})`, status: 502 }];
 
-      const body = (await res.json()) as ServiceInfo;
+      const body = await readCappedJson<ServiceInfo>(res);
 
       /* Say what the service said. Some catalogue entries are subscription
          content and answer "Token Required for subscription content"; that is
@@ -309,7 +336,7 @@ export async function GET(request: NextRequest) {
         );
       }
 
-      const geojson = await res.json();
+      const geojson = await readCappedJson<{ error?: { message?: string } } & Record<string, unknown>>(res);
 
       if (geojson.error) {
         return NextResponse.json(
