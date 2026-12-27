@@ -21,6 +21,10 @@ services:
       - NODE_ENV=production
       - PORT=3000
       - HOSTNAME=0.0.0.0
+      - GEOPLANETICAL_STUDIO_URL=${GEOPLANETICAL_STUDIO_URL:-http://host.docker.internal:8095}
+      - GEOPLANETICAL_PUBLIC_URL=${GEOPLANETICAL_PUBLIC_URL:-http://localhost:8095}
+      - OSIRIS_BRIDGE_KEY=${OSIRIS_BRIDGE_KEY:-}
+      - SDK_INGEST_KEY=${SDK_INGEST_KEY:-}
     volumes:
       - osiris-cache:/app/.cache
     extra_hosts:

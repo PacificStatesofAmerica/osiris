@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Plane, Satellite, Sun, AlertTriangle, Camera,
   CloudLightning, CloudSun, Ship, Network, Database, Ghost,
-  Flame, Tv, Radio, Mountain, Anchor, Megaphone, SlidersHorizontal, Bus
+  Flame, Tv, Radio, Mountain, Anchor, Megaphone, SlidersHorizontal, Bus, Globe2
 } from 'lucide-react';
 import StyleStudio from './StyleStudio';
 import { TERRAIN_MIN_ZOOM, type TerrainStatus } from '@/lib/map-terrain';
@@ -153,6 +153,20 @@ const LAYER_GROUPS: LayerGroupDef[] = [
     layers: [
       { key: 'cf_outages', label: 'Internet Outages', dataKey: 'cf_outages', requires: 'cloudflare' },
       { key: 'cf_attacks', label: 'Attack Origins', dataKey: 'cf_attack_origins', requires: 'cloudflare' },
+    ],
+  },
+  {
+    label: 'GEO2026',
+    fullLabel: 'GEOPLANETICAL 2026',
+    icon: Globe2,
+    layers: [
+      { key: 'gp_bases', label: 'Military Bases', description: 'Domestic & overseas garrisons', dataKey: 'gp_bases' },
+      { key: 'gp_formations', label: 'Active Formations', description: 'Fleets, air wings, divisions & SOF', dataKey: 'gp_formations' },
+      { key: 'gp_wars', label: 'Active Wars & Crises', description: 'Theater conflicts & escalations', dataKey: 'gp_wars' },
+      { key: 'gp_spaceports', label: 'Spaceports', description: 'Orbital launch complexes', dataKey: 'gp_spaceports' },
+      { key: 'gp_deposits', label: 'Strategic Deposits', description: 'Critical minerals & energy', dataKey: 'gp_deposits' },
+      { key: 'gp_cables', label: 'Telecom Cables', description: 'Geoplanetical subsea cables', dataKey: 'gp_cables' },
+      { key: 'gp_countries', label: 'Nation Dossiers', description: '212 polities · GDP & leaders', dataKey: 'gp_countries' },
     ],
   },
   {

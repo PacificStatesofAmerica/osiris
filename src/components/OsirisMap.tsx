@@ -144,6 +144,8 @@ interface OsirisMapProps {
   theme?: 'core' | 'ghost';
   drawnPolygons?: Array<{ id: string; name: string; geojson: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.LineString>; color: string }>;
   arcgisLayers?: Array<{ id: string; title: string; geojson: any; color?: string; opacity?: number }>;
+  /** Fired when the user clicks a Geoplanetical overlay feature on the 3D globe. */
+  onGeoplaneticalSelect?: (props: Record<string, any>) => void;
   /** ArcGIS panel terrain tools: lidar relief, the field workbench and the profile line. */
   lidar?: LidarMapOverlay | null;
   /** Active draw mode, or null when not drawing. */
@@ -269,7 +271,7 @@ interface AlertPinFeature {
   properties: AlertPinProps;
 }
 
-function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightClick, onViewStateChange, onReady, flyToLocation, alertPinIds = null, projection = 'globe', terrainEnabled = false, terrainRetry = 0, terrainFocus = 0, onTerrainStatusChange, onLayerOff, mapStyle = 'dark', sweepData, scanTargets = [], demoMode = false, theme = 'core', drawnPolygons = [], arcgisLayers = [], lidar = null, drawMode = null, onDrawComplete, onDrawProgress, onDrawCancel, drawCommand = null, onMapCenter, onTransitStatus, route = null, userLocation = null, followUser = false, onFollowInterrupt, navigating = false, aircraftAirports = {}, onOiGlobe, onOiSelect, onOiHover, onOiFollow, oiHighlight = null, pickedCameras = NO_CAMERAS }: OsirisMapProps) {
+function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightClick, onViewStateChange, onReady, flyToLocation, alertPinIds = null, projection = 'globe', terrainEnabled = false, terrainRetry = 0, terrainFocus = 0, onTerrainStatusChange, onLayerOff, mapStyle = 'dark', sweepData, scanTargets = [], demoMode = false, theme = 'core', drawnPolygons = [], arcgisLayers = [], onGeoplaneticalSelect, lidar = null, drawMode = null, onDrawComplete, onDrawProgress, onDrawCancel, drawCommand = null, onMapCenter, onTransitStatus, route = null, userLocation = null, followUser = false, onFollowInterrupt, navigating = false, aircraftAirports = {}, onOiGlobe, onOiSelect, onOiHover, onOiFollow, oiHighlight = null, pickedCameras = NO_CAMERAS }: OsirisMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
@@ -3742,6 +3744,58 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
         }
       }
     });
+  }, [mapReady, arcgisLayers]);
+
+  // ── GEOPLANETICAL OVERLAY INTERACTION ──
+  const onGeoSelectRef = useRef(onGeoplaneticalSelect);
+  useEffect(() => { onGeoSelectRef.current = onGeoplaneticalSelect; }, [onGeoplaneticalSelect]);
+  useEffect(() => {
+    if (!mapReady || !mapRef.current) return;
+    const map = mapRef.current;
+    const gpLayerIds = (arcgisLayers || [])
+      .filter(l => l.id.startsWith('gp-'))
+      .flatMap(l => [`arcgis-${l.id}-circle`, `arcgis-${l.id}-line`])
+      .filter(id => Boolean(map.getLayer(id)));
+    if (gpLayerIds.length === 0) return;
+
+    const esc = (v: unknown) =>
+      String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    const handleClick = (e: maplibregl.MapLayerMouseEvent) => {
+      const feat = e.features?.[0];
+      if (!feat?.properties) return;
+      const p = feat.properties as Record<string, any>;
+      onGeoSelectRef.current?.(p);
+
+      const html = `
+        <div style="font-family: ui-monospace, monospace; font-size: 11px; color: #f8fafc; max-width: 240px;">
+          <div style="font-size: 9px; letter-spacing: 0.14em; color: #d4af37; text-transform: uppercase;">${esc(p.category || 'Geoplanetical 2026')}</div>
+          <div style="font-weight: 700; margin-top: 2px;">${esc(p.name || 'Entity')}</div>
+          ${p.subtitle ? `<div style="font-size: 10px; color: #cbd5e1; margin-top: 3px;">${esc(p.subtitle)}</div>` : ''}
+          ${p.capacity ? `<div style="font-size: 9px; color: #94a3b8; margin-top: 3px;">${esc(p.capacity)}</div>` : ''}
+        </div>
+      `;
+      popupRef.current?.remove();
+      popupRef.current = new maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: '280px' })
+        .setLngLat(e.lngLat)
+        .setHTML(html)
+        .addTo(map);
+    };
+    const handleEnter = () => { map.getCanvas().style.cursor = 'pointer'; };
+    const handleLeave = () => { map.getCanvas().style.cursor = ''; };
+
+    for (const id of gpLayerIds) {
+      map.on('click', id, handleClick);
+      map.on('mouseenter', id, handleEnter);
+      map.on('mouseleave', id, handleLeave);
+    }
+    return () => {
+      for (const id of gpLayerIds) {
+        map.off('click', id, handleClick);
+        map.off('mouseenter', id, handleEnter);
+        map.off('mouseleave', id, handleLeave);
+      }
+    };
   }, [mapReady, arcgisLayers]);
 
   // ── LIDAR TERRAIN (ArcGIS panel) ──

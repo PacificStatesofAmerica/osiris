@@ -336,7 +336,7 @@ export async function GET(request: NextRequest) {
         );
       }
 
-      const geojson = await readCappedJson(res);
+      const geojson = await readCappedJson<{ error?: { message?: string } } & Record<string, unknown>>(res);
 
       if (geojson.error) {
         return NextResponse.json(
