@@ -66,7 +66,16 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Failed to fetch tile' }, { status: response.status });
     }
 
+    const MAX_TILE_BYTES = 10 * 1024 * 1024;
+    const declaredLen = Number(response.headers.get('content-length') || 0);
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_TILE_BYTES) {
+      response.body?.cancel().catch(() => {});
+      return NextResponse.json({ error: 'Tile too large' }, { status: 502 });
+    }
     const data = await response.arrayBuffer();
+    if (data.byteLength > MAX_TILE_BYTES) {
+      return NextResponse.json({ error: 'Tile too large' }, { status: 502 });
+    }
     
     // Forward the content-type from the upstream response
     const contentType = response.headers.get('content-type') || 'application/octet-stream';

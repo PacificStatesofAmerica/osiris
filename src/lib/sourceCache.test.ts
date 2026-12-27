@@ -66,8 +66,12 @@ describe('cachedSource', () => {
   });
 
   it('returns empty when the first fetch fails with nothing cached', async () => {
-    const load = cachedSource<Cam>('t6', async () => { throw new Error('down'); });
+    let calls = 0;
+    const load = cachedSource<Cam>('t6', async () => { calls++; throw new Error('down'); });
     expect(await load()).toEqual([]);
+    // Negative-cache backoff should prevent immediately re-hammering the failing upstream
+    expect(await load()).toEqual([]);
+    expect(calls).toBe(1);
   });
 
   it('keeps separate keys independent', async () => {

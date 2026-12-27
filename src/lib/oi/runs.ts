@@ -254,7 +254,7 @@ export function waitSlot(ip: string): (() => void) | null {
 
 /** Resolves when the run ends, the time is up, or `signal` aborts. */
 export function waitForEnd(run: Run, ms: number, signal?: AbortSignal): Promise<void> {
-  if (!active(run) || ms <= 0) return Promise.resolve();
+  if (!active(run) || ms <= 0 || signal?.aborted) return Promise.resolve();
   return new Promise(resolve => {
     let done = false;
     const finish = () => {

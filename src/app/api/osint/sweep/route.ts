@@ -11,9 +11,24 @@ interface RateLimitEntry {
 const rateLimitMap = new Map<string, RateLimitEntry>();
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 5;
+const MAX_RATE_KEYS = 5_000;
+let lastPruneAt = 0;
 
 function checkRateLimit(requesterIp: string): boolean {
   const now = Date.now();
+  if (now - lastPruneAt > 30_000 || rateLimitMap.size >= MAX_RATE_KEYS) {
+    lastPruneAt = now;
+    for (const [k, v] of rateLimitMap) {
+      v.timestamps = v.timestamps.filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
+      if (v.timestamps.length === 0) rateLimitMap.delete(k);
+    }
+    while (rateLimitMap.size >= MAX_RATE_KEYS) {
+      const oldest = rateLimitMap.keys().next().value;
+      if (oldest === undefined) break;
+      rateLimitMap.delete(oldest);
+    }
+  }
+
   const entry = rateLimitMap.get(requesterIp);
 
   if (!entry) {

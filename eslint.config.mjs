@@ -12,6 +12,11 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Vendored bundles, generated catalogues, scratch scripts, and sub-package deps:
+    "public/vendor/**",
+    "intel/node_modules/**",
+    "scratch/**",
+    "**/*.generated.ts",
   ]),
 ]);
 

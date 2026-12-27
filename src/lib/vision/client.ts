@@ -52,7 +52,8 @@ function startSlot(): Slot {
     slot.waiting.clear();
     slot.worker.terminate();
     for (const s of slot.sessions) bySession.delete(s);
-    slots.splice(slots.indexOf(slot), 1);
+    const idx = slots.indexOf(slot);
+    if (idx >= 0) slots.splice(idx, 1);
   };
   slots.push(slot);
   return slot;

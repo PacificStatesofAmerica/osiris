@@ -18,6 +18,10 @@ const scope = self as unknown as {
 const bake = createWindBaker();
 
 scope.onmessage = ({ data: { id, field, ...request } }) => {
-  const { vertices, count, paths, seeds } = bake(field, request);
-  scope.postMessage({ id, vertices, count, paths, seeds }, [vertices.buffer, seeds.buffer]);
+  try {
+    const { vertices, count, paths, seeds } = bake(field, request);
+    scope.postMessage({ id, vertices, count, paths, seeds }, [vertices.buffer, seeds.buffer]);
+  } catch (err) {
+    scope.postMessage({ id, error: err instanceof Error ? err.message : String(err) });
+  }
 };

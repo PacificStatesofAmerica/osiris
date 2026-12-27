@@ -111,3 +111,24 @@ describe('resolver cache', () => {
     expect(up.nodes.map((n: { id: string }) => n.id)).toContain('country:Norway');
   });
 });
+
+describe('input hardening', () => {
+  it('does not false-match OFAC sanctions on punctuation-only queries', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(goodCsv)));
+    await intel.loadSanctions();
+    expect(intel.sanctionsSearch('---')).toEqual([]);
+    expect(intel.sanctionsSearch('!!!...')).toEqual([]);
+  });
+
+  it('returns 400 instead of 500 on duplicate query parameters', async () => {
+    vi.unstubAllGlobals();
+    const server = intel.app.listen(0);
+    try {
+      const { port } = server.address() as AddressInfo;
+      const res = await fetch(`http://127.0.0.1:${port}/resolve?type=company&type=ip&id=test&id=other`);
+      expect(res.status).toBe(400);
+    } finally {
+      server.close();
+    }
+  });
+});

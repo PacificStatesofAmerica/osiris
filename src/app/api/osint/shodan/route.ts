@@ -1,11 +1,20 @@
 import { NextResponse } from 'next/server';
+import { getClientIp, isPublicIp, isRateLimited } from '@/lib/ssrf-guard';
 
 export async function GET(req: Request) {
+  const clientIp = getClientIp(req);
+  if (isRateLimited(`shodan:${clientIp}`, 20, 60_000)) {
+    return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });
+  }
+
   const { searchParams } = new URL(req.url);
-  const ip = searchParams.get('ip');
+  const ip = searchParams.get('ip')?.trim();
 
   if (!ip) {
     return NextResponse.json({ error: 'Missing IP parameter' }, { status: 400 });
+  }
+  if (!isPublicIp(ip)) {
+    return NextResponse.json({ error: 'Invalid or non-public IP address' }, { status: 400 });
   }
 
   try {

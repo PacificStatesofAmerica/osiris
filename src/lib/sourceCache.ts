@@ -19,6 +19,7 @@ interface Entry<T> {
   data: T[];
   expiresAt: number;
   inflight: Promise<T[]> | null;
+  negative?: boolean;
 }
 
 const store = new Map<string, Entry<unknown>>();
@@ -55,7 +56,7 @@ export function cachedSource<T>(
     const now = Date.now();
     const entry = store.get(key) as Entry<T> | undefined;
 
-    if (entry && now < entry.expiresAt && entry.data.length > 0) return entry.data;
+    if (entry && now < entry.expiresAt && (entry.data.length > 0 || entry.negative)) return entry.data;
     if (entry?.inflight) return entry.inflight;
 
     const inflight = (async () => {
@@ -76,7 +77,7 @@ export function cachedSource<T>(
           return entry.data;
         }
         console.warn(`[OSIRIS] ${key} fetch failed with no cache to fall back on:`, e);
-        store.set(key, { data: [], expiresAt: now + 60_000, inflight: null });
+        store.set(key, { data: [], expiresAt: now + 60_000, inflight: null, negative: true });
         return [];
       }
     })();

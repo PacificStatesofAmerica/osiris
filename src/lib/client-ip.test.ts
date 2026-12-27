@@ -89,3 +89,34 @@ describe('visitorIp', () => {
     expect(visitorIp(req({}))).toBeNull();
   });
 });
+
+describe('validateHost IPv6 hardening & bounded rate limiter', () => {
+  it('blocks expanded, IPv4-mapped, NAT64, and 6to4 IPv6 SSRF forms', async () => {
+    const { validateHost } = await import('./ssrf-guard');
+    const blocked = [
+      '0000:0000:0000:0000:0000:0000:0000:0001',
+      '0:0:0:0:0:0:0:0',
+      '0:0:0:0:0:ffff:127.0.0.1',
+      '0000:0000:0000:0000:0000:ffff:7f00:0001',
+      '0:0:0:0:0:ffff:169.254.169.254',
+      '0064:ff9b:0000:0000:0000:0000:7f00:0001',
+      '2002:7f00:0001::1',
+      'fc00::1',
+      'fe80::1',
+    ];
+    for (const addr of blocked) {
+      expect((await validateHost(addr)).ok, `expected ${addr} to be blocked`).toBe(false);
+      expect(isPublicIp(addr), `expected isPublicIp(${addr}) to be false`).toBe(false);
+    }
+    expect((await validateHost('2606:4700:4700::1111')).ok).toBe(true);
+  });
+
+  it('handles high-cardinality unique keys without crashing or starving', () => {
+    for (let i = 0; i < 11_000; i++) {
+      expect(isRateLimited(`stress-key-${i}`, 5, 60_000)).toBe(false);
+    }
+    // Rate limit still enforces on a repeated key after eviction
+    for (let i = 0; i < 5; i++) expect(isRateLimited('stress-repeat', 5, 60_000)).toBe(false);
+    expect(isRateLimited('stress-repeat', 5, 60_000)).toBe(true);
+  });
+});

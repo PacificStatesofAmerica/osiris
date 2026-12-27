@@ -142,8 +142,9 @@ async function loadSanctions() {
 }
 
 function sanctionsSearch(query, limit = 5) {
-  if (!query || query.length < 3) return [];
+  if (!query || typeof query !== 'string') return [];
   const q = normName(query);
+  if (q.length < 3) return [];
   const exact = sanctionsIndex.byNorm.get(q) || [];
   if (exact.length > 0) return exact.slice(0, limit);
 
@@ -347,7 +348,7 @@ async function resolveAircraft(id, properties = {}) {
     'JA':'Japan','HL':'South Korea','B':'China','VT':'India','TC':'Turkey',
     'SU':'Russia','RA':'Russia','UR':'Ukraine','A6':'UAE','A7':'Qatar','9V':'Singapore',
     'VH':'Australia','C':'Canada','PP':'Brazil','PR':'Brazil','PT':'Brazil',
-    'EC':'Spain','PH':'Philippines','HS':'Thailand','9M':'Malaysia','PK':'Pakistan',
+    'EC':'Spain','RP':'Philippines','HS':'Thailand','9M':'Malaysia','PK':'Pakistan',
     'EP':'Iran','YI':'Iraq','HZ':'Saudi Arabia','4X':'Israel','SX':'Greece',
     'OE':'Austria','HB':'Switzerland','SE':'Sweden','OH':'Finland','LN':'Norway',
     'OY':'Denmark','PH':'Netherlands','OO':'Belgium','CS':'Portugal','SP':'Poland',
@@ -747,10 +748,20 @@ const ALLOWED_TYPES = new Set(Object.keys(RESOLVERS));
 // ════════════════════════════════════════════════════
 
 const rateMap = new Map();
+const MAX_RATE_ENTRIES = 10000;
+let lastRateSweepAt = 0;
 
 function isRateLimited(ip, limit = 30, windowMs = 60000) {
   const now = Date.now();
-  for (const [k, v] of rateMap) { if (now > v.resetAt) rateMap.delete(k); }
+  if (now - lastRateSweepAt > 30000 || rateMap.size >= MAX_RATE_ENTRIES) {
+    lastRateSweepAt = now;
+    for (const [k, v] of rateMap) { if (now > v.resetAt) rateMap.delete(k); }
+    while (rateMap.size >= MAX_RATE_ENTRIES) {
+      const oldest = rateMap.keys().next().value;
+      if (oldest === undefined) break;
+      rateMap.delete(oldest);
+    }
+  }
   const entry = rateMap.get(ip);
   if (!entry || now > entry.resetAt) { rateMap.set(ip, { count: 1, resetAt: now + windowMs }); return false; }
   entry.count++;
@@ -777,11 +788,16 @@ app.get('/health', (_req, res) => {
 });
 
 app.get('/resolve', async (req, res) => {
-  const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip || 'unknown';
+  const xff = typeof req.headers['x-forwarded-for'] === 'string'
+    ? req.headers['x-forwarded-for'].split(',').map(s => s.trim()).filter(Boolean).pop()
+    : undefined;
+  const ip = xff || req.ip || 'unknown';
   if (isRateLimited(ip)) return res.status(429).json({ error: 'Rate limit exceeded' });
 
-  const type = (req.query.type || '').toLowerCase().trim();
-  const rawId = (req.query.id || '').trim();
+  const typeParam = typeof req.query.type === 'string' ? req.query.type : '';
+  const idParam = typeof req.query.id === 'string' ? req.query.id : '';
+  const type = typeParam.toLowerCase().trim();
+  const rawId = idParam.trim();
 
   if (!type || !ALLOWED_TYPES.has(type)) {
     return res.status(400).json({ error: `Invalid type. Allowed: ${[...ALLOWED_TYPES].join(', ')}` });
@@ -799,9 +815,9 @@ app.get('/resolve', async (req, res) => {
     const resolver = RESOLVERS[type];
     // Pass extra properties for aircraft resolution (registration, model, etc.)
     const props = {};
-    if (req.query.registration) props.registration = normalizeId('aircraft', String(req.query.registration)) || '';
-    if (req.query.model) props.model = cleanText(req.query.model).slice(0, 100);
-    if (req.query.icao24) props.icao24 = normalizeId('aircraft', String(req.query.icao24)) || '';
+    if (typeof req.query.registration === 'string' && req.query.registration) props.registration = normalizeId('aircraft', req.query.registration) || '';
+    if (typeof req.query.model === 'string' && req.query.model) props.model = cleanText(req.query.model).slice(0, 100);
+    if (typeof req.query.icao24 === 'string' && req.query.icao24) props.icao24 = normalizeId('aircraft', req.query.icao24) || '';
     const result = await resolver(id, props);
     // A partial answer (a provider did not respond) is not for shared caches.
     res.set('Cache-Control', result.degraded ? 'no-store' : 'public, s-maxage=3600, stale-while-revalidate=7200');

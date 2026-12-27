@@ -530,10 +530,10 @@ export class WindOverlay {
     if (this.worker || this.inline) return this.worker;
     try {
       const worker = new Worker(new URL('./wind-streamlines.worker.ts', import.meta.url), { type: 'module' });
-      worker.onmessage = ({ data }: MessageEvent<WindStreamlines & { id: number }>) => {
+      worker.onmessage = ({ data }: MessageEvent<(WindStreamlines & { id: number; error?: string })>) => {
         const job = this.pending;
         this.pending = null;
-        if (job && data.id === this.request && this.field) this.done(job, data);
+        if (!data.error && job && data.id === this.request && this.field) this.done(job, data);
         this.schedule();
       };
       worker.onerror = () => {
